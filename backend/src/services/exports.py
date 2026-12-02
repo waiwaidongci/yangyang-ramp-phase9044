@@ -2,10 +2,12 @@ import csv
 import io
 
 from src.database import pool
+from src.domain.blind import tide_key
 from src.domain.contract import PRIMARY_OUTPUT, RESOURCE
 from src.enums import Verdict
 from src.errors import Problem
-from src.models import reviews, runs
+from src.models import audit, blind as blind_model, datasets, reviews, runs
+from src.models.blind import REVEAL_LOCK
 
 
 def publication(run_id):
@@ -14,8 +16,17 @@ def publication(run_id):
         if run is None:
             raise Problem(404, "run_missing", "Run was not found.")
         review = reviews.retrieve(conn, run_id)
-    if review is None or review["verdict"] != Verdict.APPROVE:
-        raise Problem(409, "release_not_approved", "Publication requires reviewer approval.")
+        if review is None or review["verdict"] != Verdict.APPROVE:
+            raise Problem(409, "release_not_approved", "Publication requires reviewer approval.")
+        # 与盲测揭晓共用一把全局锁，保证烧潮登记与揭晓占用互不穿插。
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (REVEAL_LOCK,))
+        # 公开发布即暴露实测高度与残差：整批潮次登记为已公开，之后混入任何盲测都不再算盲。
+        dataset = datasets.retrieve(conn, run["dataset_id"])
+        tide_ids = sorted({tide_key(row) for row in dataset["rows"]})
+        inserted = blind_model.burn_tides(conn, tide_ids, "run_release", run_id)
+        if inserted:
+            audit.record(conn, run["created_by"], "blind_tides.burned_by_release", run_id,
+                         {"dataset_id": str(run["dataset_id"]), "tides": inserted})
     return {
         "release_id": run_id,
         "resource": RESOURCE,

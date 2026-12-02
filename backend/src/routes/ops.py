@@ -30,6 +30,14 @@ def workflow():
         "observation": contract.Observation.model_json_schema(),
         "parameters": contract.Parameters.model_json_schema(),
         "handoff_rule": decision.RULE,
+        "blind_selection": {
+            "register": "/api/blind-panels",
+            "reveal": "/api/blind-panels/{panel_id}/reveal",
+            "rule": "候选阶数先登记；整潮留出名册避开拟合；揭晓前隐藏盲测高度与成绩；"
+                    "已公开实测高度或残差的潮次全局登记，混入别批也不再盲测；"
+                    "并发揭晓串行占用潮次，后揭晓者用剩余潮次重评全部候选，缺样挂起；"
+                    "成绩公布即占用，重试幂等；选择误差最小且过原门槛的阶数交班。",
+        },
     }
 
 

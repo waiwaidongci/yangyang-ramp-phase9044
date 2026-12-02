@@ -41,6 +41,16 @@ curl --fail http://127.0.0.1:18252/api/auth/login \
 
 后续请求需提供 `Authorization: Bearer <access_token>`。读接口使用 `limit`、`offset` 分页。数据名称在同一工程内唯一，重复上传相同内容返回同一批次 ID。
 
+## 盲测挑谐波阶数
+
+靠泊班用盲测在候选 `harmonics` 阶数之间做选择，避免揭晓前看到成绩而调参：
+
+1. 分析员通过 `POST /api/blind-panels` 登记 `dataset_id`、2–6 个候选阶数和留出名册大小（默认 6 个整潮，上限 60）。每个潮次按 `tide_minute` 归一为一个整潮，留出名册中的整潮全部不参与任何候选的拟合。重复请求复用 `Idempotency-Key`。
+2. 面板初始为 `sealed`：`GET /api/blind-panels` 与详情接口只返回留出名册，`result` 恒为 `null`，不保存任何盲测实测高度或逐潮成绩。
+3. 分析员在约定时刻调用 `POST /api/blind-panels/{id}/reveal` 揭晓。服务对全部候选在同一批整潮上重评，返回每阶 `holdout_mae_cm`、是否过原门槛（≤ 8.5）以及 `selected_harmonics`：取过门候选中误差最小者，并列时取低阶；全部不过门则不给选择。
+4. 揭晓经全局 advisory lock 串行化。两班并发时，后揭晓的一班只用剩余未公开整潮重评全部候选；剩余潮次不足则面板置为 `suspended` 并写明原因，不占用任何潮次。
+5. 成绩一公布即把所用整潮写入全局 `blind_burned_tides`。重试揭晓是幂等回读，不重复占用；旧的 run 经审核发布（`/release`）也会把整批潮次登记为已公开，之后这些潮次混入任何盲测都不再算盲，登记新面板时直接跳过或报 `holdout_exhausted`。
+
 ## 下游接口
 
 批准后可从 `GET /api/runs/{id}/release/feature-vector` 获取可选列特征投影。下游可按 `mode=all|routine|review` 筛选，并以 `limit` 和 `offset` 分页。每次分页都返回发布批次 SHA-256。
@@ -58,8 +68,8 @@ curl --fail http://127.0.0.1:18252/api/auth/login \
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
-- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
+- `backend/src/domain/` 定义观测、算法、复核门槛、样本和盲测整潮评估（`blind.py`）。
+- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。盲测接口见 `routes/blind.py`、`services/blind_panels.py`、`models/blind.py`。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
 - `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
 

@@ -17,3 +17,9 @@ class RunState(StrEnum):
 class Verdict(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class PanelState(StrEnum):
+    SEALED = "sealed"
+    REVEALED = "revealed"
+    SUSPENDED = "suspended"
